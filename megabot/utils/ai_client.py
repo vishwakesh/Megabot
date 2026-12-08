@@ -10,6 +10,7 @@ import aiohttp
 import config
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 
@@ -34,14 +35,21 @@ async def _call(url: str, headers: dict, model: str, prompt: str, system: str | 
             return data["choices"][0]["message"]["content"].strip()
 
 
-async def groq_chat(prompt: str, system: str | None = None, max_tokens: int = 600) -> str:
+async def groq_chat(prompt: str, system: str | None = None, max_tokens: int = 300) -> str:
     if not config.GROQ_API_KEY:
         raise AIError("GROQ_API_KEY not configured")
     headers = {"Authorization": f"Bearer {config.GROQ_API_KEY}"}
     return await _call(GROQ_URL, headers, config.GROQ_MODEL, prompt, system, max_tokens)
 
 
-async def openrouter_chat(prompt: str, system: str | None = None, max_tokens: int = 600) -> str:
+async def nvidia_chat(prompt: str, system: str | None = None, max_tokens: int = 300) -> str:
+    if not config.NVIDIA_API_KEY:
+        raise AIError("NVIDIA_API_KEY not configured")
+    headers = {"Authorization": f"Bearer {config.NVIDIA_API_KEY}"}
+    return await _call(NVIDIA_URL, headers, config.NVIDIA_MODEL, prompt, system, max_tokens)
+
+
+async def openrouter_chat(prompt: str, system: str | None = None, max_tokens: int = 300) -> str:
     if not config.OPENROUTER_API_KEY:
         raise AIError("OPENROUTER_API_KEY not configured")
     headers = {
@@ -52,18 +60,20 @@ async def openrouter_chat(prompt: str, system: str | None = None, max_tokens: in
     return await _call(OPENROUTER_URL, headers, config.OPENROUTER_MODEL, prompt, system, max_tokens)
 
 
-async def ai_chat(prompt: str, system: str | None = None, max_tokens: int = 600) -> str:
-    """Try Groq first, fall back to OpenRouter's free model if that fails."""
+async def ai_chat(prompt: str, system: str | None = None, max_tokens: int = 300) -> str:
+    """Try configured providers in order, falling back when one is unavailable."""
     errors = []
-    if config.GROQ_API_KEY:
+    providers = (
+        ("Groq", config.GROQ_API_KEY, groq_chat),
+        ("NVIDIA", config.NVIDIA_API_KEY, nvidia_chat),
+        ("OpenRouter", config.OPENROUTER_API_KEY, openrouter_chat),
+    )
+    for name, api_key, chat in providers:
+        if not api_key:
+            continue
         try:
-            return await groq_chat(prompt, system, max_tokens)
+            return await chat(prompt, system, max_tokens)
         except Exception as e:
-            errors.append(f"Groq: {e}")
-    if config.OPENROUTER_API_KEY:
-        try:
-            return await openrouter_chat(prompt, system, max_tokens)
-        except Exception as e:
-            errors.append(f"OpenRouter: {e}")
+            errors.append(f"{name}: {e}")
     raise AIError("No AI provider available. " + " | ".join(errors) if errors else
-                  "Set GROQ_API_KEY or OPENROUTER_API_KEY in .env")
+                  "Set GROQ_API_KEY, NVIDIA_API_KEY, or OPENROUTER_API_KEY in .env")

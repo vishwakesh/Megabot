@@ -89,16 +89,25 @@ class Utility(commands.Cog):
             await ctx.reply(f"**!{cmd.name}** — {cmd.help or 'No description.'}")
             return
 
-        embed = discord.Embed(
-            title="📖 Command Categories",
-            description="Use `!help <command>` for details on a specific command.",
-            color=discord.Color.blurple(),
-        )
+        fields = []
         for cog_name, cog in sorted(self.bot.cogs.items()):
             cmds = [c.name for c in cog.get_commands() if not c.hidden]
             if cmds:
-                embed.add_field(name=f"{cog_name} ({len(cmds)})", value=", ".join(f"`{c}`" for c in cmds), inline=False)
-        await ctx.reply(embed=embed)
+                fields.append((f"{cog_name} ({len(cmds)})", ", ".join(f"`{c}`" for c in cmds)))
+
+        pages = [fields[i:i + 25] for i in range(0, len(fields), 25)] or [[]]
+        for page_number, page_fields in enumerate(pages, start=1):
+            title = "📖 Command Categories"
+            if len(pages) > 1:
+                title += f" ({page_number}/{len(pages)})"
+            embed = discord.Embed(
+                title=title,
+                description="Use `!help <command>` for details on a specific command.",
+                color=discord.Color.blurple(),
+            )
+            for name, value in page_fields:
+                embed.add_field(name=name, value=value, inline=False)
+            await ctx.send(embed=embed)
 
 
 async def setup(bot: commands.Bot):

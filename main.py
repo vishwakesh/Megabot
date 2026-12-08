@@ -3,11 +3,18 @@ import os
 import traceback
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 import config
 from utils import db
-from utils.checks import OwnerOnly, PremiumOnly, Blacklisted
+from utils.checks import (
+    BlacklistedAppCommand,
+    Blacklisted,
+    OwnerOnly,
+    PremiumAppCommandRequired,
+    PremiumOnly,
+)
 
 intents = discord.Intents.default()
 intents.message_content = True  # required to read ! / ? prefix commands
@@ -24,6 +31,7 @@ async def get_prefix(bot: commands.Bot, message: discord.Message):
 
 bot = commands.Bot(command_prefix=get_prefix, intents=intents, case_insensitive=True, help_command=None)
 bot.launch_time = None
+bot.application_commands_synced = False
 
 
 @bot.check
@@ -39,6 +47,38 @@ async def on_ready():
     print(f"Logged in as {bot.user} (ID: {bot.user.id})")
     print(f"Prefixes: {config.PREFIXES}  |  Guilds: {len(bot.guilds)}")
     await bot.change_presence(activity=discord.Game(name="!help | 500+ commands"))
+    if not bot.application_commands_synced:
+        await bot.tree.sync()
+        bot.application_commands_synced = True
+
+
+@bot.tree.error
+async def on_app_command_error(
+    interaction: discord.Interaction,
+    error: app_commands.AppCommandError,
+):
+    if isinstance(error, PremiumAppCommandRequired):
+        embed = discord.Embed(
+            title="Premium wallet tools",
+            description="Connect and track an external wallet with Premium. "
+            "Use `!cryptopay` for subscription options.",
+            color=discord.Color.gold(),
+        )
+        if interaction.response.is_done():
+            await interaction.followup.send(embed=embed, ephemeral=True)
+        else:
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+        return
+    if isinstance(error, BlacklistedAppCommand):
+        message = "This command is not available to your account."
+    else:
+        print(f"Unhandled application command error: {error}")
+        traceback.print_exception(type(error), error, error.__traceback__)
+        message = "Something went wrong. No wallet transaction was sent."
+    if interaction.response.is_done():
+        await interaction.followup.send(message, ephemeral=True)
+    else:
+        await interaction.response.send_message(message, ephemeral=True)
 
 
 @bot.event

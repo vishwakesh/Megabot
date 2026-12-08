@@ -9,7 +9,7 @@ def chunk(text: str, size: int = 1900):
 
 
 class AITools(commands.Cog, name="AI Tools"):
-    """AI-powered commands running on free Groq / OpenRouter models."""
+    """AI-powered commands using Groq, NVIDIA, or OpenRouter."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -21,7 +21,8 @@ class AITools(commands.Cog, name="AI Tools"):
             try:
                 reply = await ai_client.ai_chat(
                     question,
-                    system="You are a helpful, concise Discord bot assistant. Keep answers under 300 words unless asked for more detail.",
+                    system="Answer helpfully and briefly. Use at most 200 words unless asked for detail.",
+                    max_tokens=300,
                 )
             except ai_client.AIError as e:
                 await ctx.reply(f"AI is unavailable right now: {e}")
@@ -41,7 +42,8 @@ class AITools(commands.Cog, name="AI Tools"):
         async with ctx.typing():
             try:
                 reply = await ai_client.ai_chat(
-                    text, system="Summarize the following in 2-3 short sentences. Be concise."
+                    text, system="Summarize in 2-3 short sentences.",
+                    max_tokens=120,
                 )
             except ai_client.AIError as e:
                 await ctx.reply(f"AI is unavailable right now: {e}")
@@ -58,7 +60,8 @@ class AITools(commands.Cog, name="AI Tools"):
         async with ctx.typing():
             try:
                 reply = await ai_client.ai_chat(
-                    text, system=f"Rewrite the user's text in a {tone} tone. Return only the rewritten text."
+                    text, system=f"Rewrite in a {tone} tone. Return only the rewrite.",
+                    max_tokens=300,
                 )
             except ai_client.AIError as e:
                 await ctx.reply(f"AI is unavailable right now: {e}")

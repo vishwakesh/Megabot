@@ -1,13 +1,12 @@
 # Discord Mega Bot
 
 Python (discord.py) bot, `!` and `?` prefix commands, SQLite storage,
-free AI (Groq → OpenRouter fallback), multi-coin crypto payments + UPI,
+AI providers (Groq → NVIDIA → OpenRouter fallback), multi-coin crypto payments + UPI,
 Solo Leveling-style RPG progression. Built as day 1 of a 30-day push to 1500+ commands.
 
 ## Setup
 
 ```bash
-cd megabot
 python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env   # then fill in your keys below
@@ -21,7 +20,9 @@ python3 main.py
 | `BOT_TOKEN` | discord.com/developers/applications → New Application → Bot → Reset Token |
 | `OWNER_IDS` | Discord → enable Developer Mode → right-click yourself → Copy User ID |
 | `GROQ_API_KEY` | console.groq.com → API Keys (free, fast) |
+| `NVIDIA_API_KEY` | build.nvidia.com → API Catalog → Get API Key |
 | `OPENROUTER_API_KEY` | openrouter.ai → Keys (free `:free` models, no card needed) |
+| `SEPOLIA_RPC_URL` | An Ethereum Sepolia RPC endpoint from your provider; keep any embedded API key private |
 | `ETHERSCAN_API_KEY` | etherscan.io/apis (free tier, only needed for ETH tx verification) |
 | `COIN_WALLET_*` | your own receiving addresses per coin |
 | `UPI_VPA` | your UPI ID, e.g. `yourname@okhdfcbank` |
@@ -30,6 +31,21 @@ python3 main.py
 Manage Messages, Manage Channels, Read Message History, Send Messages, Embed Links, Attach Files.
 Enable **Message Content Intent** and **Server Members Intent** in the Discord Developer Portal
 (Bot tab) — the bot won't see prefix commands or joins/leaves without them.
+
+## External wallet tools
+
+The premium `/wallet` command group supports an explicitly non-custodial, bot-only flow:
+`/wallet connect` creates a short-lived personal-sign challenge, and `/wallet verify` links
+the address only after verifying its signature. `/wallet dashboard`, `/wallet balance`,
+`/wallet receive`, and `/wallet disconnect` are available for the connected address(es).
+All wallet replies are ephemeral. The bot stores public addresses, one-time challenges,
+and short-lived public balance cache entries; it never asks for keys or seed phrases.
+
+Configure `SEPOLIA_RPC_URL` to enable native ETH balance lookups. The connection and balance
+features are limited to Ethereum Sepolia testnet; verify the network before sending funds.
+Token balances, automatic payment detection, transaction history, and sending are not
+implemented. The dashboard's Send and Transactions buttons remain disabled. Slash commands
+are synchronized globally when the bot starts; Discord may take time to publish new commands.
 
 ## Important notes on the money features
 
@@ -80,7 +96,7 @@ Enable **Message Content Intent** and **Server Members Intent** in the Discord D
 - **AFK** (3): afk, unafk, seen
 - **Tags** (5): tag, tagcreate, tagedit, tagdelete, taglist
 - **Quotes** (4): addquote, quote, delquote, quotelist
-- **AI Tools** (3, Groq→OpenRouter free): ask/askai, summarize, rewrite
+- **AI Tools** (3, Groq→NVIDIA→OpenRouter): ask/askai, summarize, rewrite; outputs are token-limited to reduce usage
 - **Crypto & UPI** (12): linkwallet, unlinkwallet, wallets, walletqr, cryptopay, verifytx, linkupi, unlinkupi, upipay, upistatus, confirmpayment (owner), paymenthistory
 - **Transcripts** (3): transcript, ticketranscript, dmtranscript
 - **Owner** (6): eval, reload, shutdown, blacklist, unblacklist, botstats

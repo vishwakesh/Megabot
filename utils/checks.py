@@ -1,3 +1,4 @@
+from discord import app_commands
 from discord.ext import commands
 
 import config
@@ -14,6 +15,34 @@ class PremiumOnly(commands.CheckFailure):
 
 class Blacklisted(commands.CheckFailure):
     pass
+
+
+class PremiumAppCommandRequired(app_commands.CheckFailure):
+    pass
+
+
+class BlacklistedAppCommand(app_commands.CheckFailure):
+    pass
+
+
+async def has_premium_access(user_id: int, guild_id: int) -> bool:
+    if await db.is_blacklisted(user_id):
+        return False
+    return user_id in config.OWNER_IDS or await db.is_user_premium(user_id, guild_id)
+
+
+def app_is_premium():
+    """Restricts an application command to premium users and bot owners."""
+    async def predicate(interaction):
+        guild_id = interaction.guild_id
+        if await db.is_blacklisted(interaction.user.id):
+            raise BlacklistedAppCommand("This command is not available to your account.")
+        if guild_id is None or not await has_premium_access(interaction.user.id, guild_id):
+            raise PremiumAppCommandRequired(
+                "Wallet features are available to Premium users. Use `!cryptopay` to subscribe."
+            )
+        return True
+    return app_commands.check(predicate)
 
 
 def is_owner():

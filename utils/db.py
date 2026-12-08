@@ -84,6 +84,30 @@ CREATE TABLE IF NOT EXISTS wallets (
     PRIMARY KEY (user_id, coin)
 );
 
+CREATE TABLE IF NOT EXISTS wallet_connections (
+    user_id INTEGER NOT NULL,
+    address TEXT COLLATE NOCASE NOT NULL,
+    chain_id INTEGER NOT NULL CHECK (chain_id = 11155111),
+    connected_at TEXT NOT NULL,
+    last_synced_at TEXT,
+    PRIMARY KEY (user_id, address)
+);
+
+CREATE TABLE IF NOT EXISTS wallet_sessions (
+    user_id INTEGER PRIMARY KEY,
+    challenge TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS wallet_balance_cache (
+    address TEXT COLLATE NOCASE NOT NULL,
+    chain_id INTEGER NOT NULL CHECK (chain_id = 11155111),
+    balance_wei TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (address, chain_id)
+);
+
 CREATE TABLE IF NOT EXISTS level_roles (
     guild_id INTEGER NOT NULL,
     level INTEGER NOT NULL,
@@ -484,6 +508,143 @@ async def get_wallets(user_id: int):
         cur = await db.execute("SELECT * FROM wallets WHERE user_id = ?", (user_id,))
         rows = await cur.fetchall()
         return {r["coin"]: r["address"] for r in rows}
+
+
+# ---------- externally connected EVM wallets ----------
+
+async def create_wallet_session(user_id: int, challenge: str, expires_at: str):
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        await db.execute(
+            "DELETE FROM wallet_sessions WHERE expires_at <= ?", (_now(),)
+        )
+        await db.execute(
+            "INSERT INTO wallet_sessions (user_id, challenge, expires_at, created_at) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET "
+            "challenge = excluded.challenge, expires_at = excluded.expires_at, created_at = excluded.created_at",
+            (user_id, challenge, expires_at, _now()),
+        )
+        await db.commit()
+
+
+async def get_wallet_session(user_id: int):
+    now = _now()
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT challenge, expires_at FROM wallet_sessions "
+            "WHERE user_id = ? AND expires_at > ?",
+            (user_id, now),
+        )
+        row = await cur.fetchone()
+        if not row:
+            await db.execute(
+                "DELETE FROM wallet_sessions WHERE user_id = ? AND expires_at <= ?",
+                (user_id, now),
+            )
+            await db.commit()
+        return dict(row) if row else None
+
+
+async def complete_wallet_connection(user_id: int, address: str, chain_id: int, challenge: str) -> bool:
+    now = _now()
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        cur = await db.execute(
+            "DELETE FROM wallet_sessions WHERE user_id = ? AND challenge = ? AND expires_at > ?",
+            (user_id, challenge, now),
+        )
+        if cur.rowcount != 1:
+            await db.rollback()
+            return False
+        await db.execute(
+            "INSERT INTO wallet_connections (user_id, address, chain_id, connected_at) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT(user_id, address) DO UPDATE SET "
+            "chain_id = excluded.chain_id, connected_at = excluded.connected_at",
+            (user_id, address, chain_id, now),
+        )
+        await db.commit()
+        return True
+
+
+async def get_wallet_connections(user_id: int):
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM wallet_connections WHERE user_id = ? ORDER BY connected_at DESC",
+            (user_id,),
+        )
+        return [dict(row) for row in await cur.fetchall()]
+
+
+async def get_wallet_connection(user_id: int, address: str | None = None):
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        if address:
+            cur = await db.execute(
+                "SELECT * FROM wallet_connections WHERE user_id = ? AND address = ?",
+                (user_id, address),
+            )
+        else:
+            cur = await db.execute(
+                "SELECT * FROM wallet_connections WHERE user_id = ? ORDER BY connected_at DESC LIMIT 1",
+                (user_id,),
+            )
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+
+async def disconnect_wallet(user_id: int, address: str | None = None):
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        if address:
+            await db.execute(
+                "DELETE FROM wallet_balance_cache WHERE address = ? "
+                "AND address IN (SELECT address FROM wallet_connections WHERE user_id = ?)",
+                (address, user_id),
+            )
+            await db.execute(
+                "DELETE FROM wallet_connections WHERE user_id = ? AND address = ?",
+                (user_id, address),
+            )
+        else:
+            await db.execute(
+                "DELETE FROM wallet_balance_cache WHERE address IN "
+                "(SELECT address FROM wallet_connections WHERE user_id = ?)",
+                (user_id,),
+            )
+            await db.execute("DELETE FROM wallet_connections WHERE user_id = ?", (user_id,))
+        await db.commit()
+
+
+async def get_cached_wallet_balance(address: str, chain_id: int, max_age_seconds: int = 20):
+    cutoff = datetime.now(timezone.utc).timestamp() - max_age_seconds
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT balance_wei, updated_at FROM wallet_balance_cache "
+            "WHERE address = ? AND chain_id = ?",
+            (address, chain_id),
+        )
+        row = await cur.fetchone()
+        if row and datetime.fromisoformat(row["updated_at"]).timestamp() >= cutoff:
+            return dict(row)
+        return None
+
+
+async def cache_wallet_balance(address: str, chain_id: int, balance_wei: str):
+    now = _now()
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO wallet_balance_cache (address, chain_id, balance_wei, updated_at) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT(address, chain_id) DO UPDATE SET "
+            "balance_wei = excluded.balance_wei, updated_at = excluded.updated_at",
+            (address, chain_id, balance_wei, now),
+        )
+        await db.execute(
+            "UPDATE wallet_connections SET last_synced_at = ? "
+            "WHERE address = ? AND chain_id = ?",
+            (now, address, chain_id),
+        )
+        await db.commit()
 
 
 # ---------- blacklist ----------
