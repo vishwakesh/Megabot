@@ -27,12 +27,24 @@ async def _call(url: str, headers: dict, model: str, prompt: str, system: str | 
     payload = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": 0.8}
 
     timeout = aiohttp.ClientTimeout(total=30)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.post(url, headers=headers, json=payload) as resp:
-            data = await resp.json()
-            if resp.status != 200:
-                raise AIError(data.get("error", {}).get("message", f"HTTP {resp.status}"))
-            return data["choices"][0]["message"]["content"].strip()
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(url, headers=headers, json=payload) as resp:
+                data = await resp.json()
+                if resp.status != 200:
+                    detail = data.get("error", {}).get("message") if isinstance(data, dict) else None
+                    raise AIError(detail or f"AI provider returned HTTP {resp.status}.")
+    except AIError:
+        raise
+    except (aiohttp.ClientError, TimeoutError, ValueError) as error:
+        raise AIError("AI provider is temporarily unavailable.") from error
+    try:
+        content = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as error:
+        raise AIError("AI provider returned an invalid response.") from error
+    if not isinstance(content, str) or not content.strip():
+        raise AIError("AI provider returned an empty response.")
+    return content.strip()
 
 
 async def groq_chat(prompt: str, system: str | None = None, max_tokens: int = 300) -> str:

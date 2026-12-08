@@ -1,5 +1,4 @@
 import asyncio
-import os
 import traceback
 
 import discord
@@ -17,21 +16,26 @@ from utils.checks import (
 )
 
 intents = discord.Intents.default()
-intents.message_content = True  # required to read ! / ? prefix commands
-intents.members = True  # required for welcome/goodbye/autorole
+intents.message_content = False
+intents.members = True
 
-
-async def get_prefix(bot: commands.Bot, message: discord.Message):
-    if message.guild:
-        conf = await db.get_guild_config(message.guild.id)
-        if conf.get("prefix"):
-            return commands.when_mentioned_or(conf["prefix"])(bot, message)
-    return commands.when_mentioned_or(*config.PREFIXES)(bot, message)
-
-
-bot = commands.Bot(command_prefix=get_prefix, intents=intents, case_insensitive=True, help_command=None)
+bot = commands.Bot(
+    command_prefix=commands.when_mentioned,
+    intents=intents,
+    case_insensitive=True,
+    help_command=None,
+)
 bot.launch_time = None
 bot.application_commands_synced = False
+SLASH_COGS = (
+    "wallet",
+    "crypto_slash",
+    "ai_slash",
+    "utility_slash",
+    "video_slash",
+    "moderation_slash",
+    "economy_slash",
+)
 
 
 @bot.check
@@ -45,8 +49,8 @@ async def globally_block_blacklisted(ctx: commands.Context) -> bool:
 async def on_ready():
     bot.launch_time = discord.utils.utcnow()
     print(f"Logged in as {bot.user} (ID: {bot.user.id})")
-    print(f"Prefixes: {config.PREFIXES}  |  Guilds: {len(bot.guilds)}")
-    await bot.change_presence(activity=discord.Game(name="!help | 500+ commands"))
+    print(f"Guilds: {len(bot.guilds)}")
+    await bot.change_presence(activity=discord.Game(name="/help | 50 slash commands"))
     if not bot.application_commands_synced:
         await bot.tree.sync()
         bot.application_commands_synced = True
@@ -61,7 +65,7 @@ async def on_app_command_error(
         embed = discord.Embed(
             title="Premium wallet tools",
             description="Connect and track an external wallet with Premium. "
-            "Use `!cryptopay` for subscription options.",
+            "Contact a server administrator about Premium access.",
             color=discord.Color.gold(),
         )
         if interaction.response.is_done():
@@ -71,6 +75,12 @@ async def on_app_command_error(
         return
     if isinstance(error, BlacklistedAppCommand):
         message = "This command is not available to your account."
+    elif isinstance(error, app_commands.CommandOnCooldown):
+        message = f"Please wait {error.retry_after:.1f} seconds before using this command again."
+    elif isinstance(error, app_commands.MissingPermissions):
+        message = f"You need these permissions: {', '.join(error.missing_permissions)}."
+    elif isinstance(error, app_commands.BotMissingPermissions):
+        message = f"The bot needs these permissions: {', '.join(error.missing_permissions)}."
     else:
         print(f"Unhandled application command error: {error}")
         traceback.print_exception(type(error), error, error.__traceback__)
@@ -143,16 +153,10 @@ async def on_command_error(ctx: commands.Context, error: commands.CommandError):
 
 
 async def load_cogs():
-    cogs_dir = os.path.join(os.path.dirname(__file__), "cogs")
-    for filename in sorted(os.listdir(cogs_dir)):
-        if filename.endswith(".py") and not filename.startswith("_"):
-            ext = f"cogs.{filename[:-3]}"
-            try:
-                await bot.load_extension(ext)
-                print(f"  loaded {ext}")
-            except Exception as e:
-                print(f"  FAILED to load {ext}: {e}")
-                traceback.print_exc()
+    for cog_name in SLASH_COGS:
+        extension = f"cogs.{cog_name}"
+        await bot.load_extension(extension)
+        print(f"  loaded {extension}")
 
 
 async def main():

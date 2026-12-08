@@ -74,7 +74,7 @@ async def send_premium_upgrade(interaction: discord.Interaction):
         title="Premium wallet tools",
         description=(
             "Connect and track an external wallet with a Premium subscription. "
-            "Use `!cryptopay` for subscription options."
+            "Contact a server administrator about Premium access."
         ),
         color=discord.Color.gold(),
     )
@@ -125,10 +125,6 @@ class WalletDashboardView(discord.ui.View):
             embed=make_wallet_embed(connection, balance, updated), view=self
         )
 
-    @discord.ui.button(label="Send", style=discord.ButtonStyle.secondary, disabled=True)
-    async def send_unavailable(self, interaction: discord.Interaction, button: discord.ui.Button):
-        return
-
     @discord.ui.button(label="Receive", style=discord.ButtonStyle.secondary, emoji="📥")
     async def receive(self, interaction: discord.Interaction, button: discord.ui.Button):
         connection = await db.get_wallet_connection(self.owner_id, self.address)
@@ -150,12 +146,6 @@ class WalletDashboardView(discord.ui.View):
         await interaction.response.send_message(
             embed=embed, file=make_receive_file(self.address), ephemeral=True
         )
-
-    @discord.ui.button(label="Transactions", style=discord.ButtonStyle.secondary, disabled=True)
-    async def transactions_unavailable(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ):
-        return
 
     @discord.ui.button(label="Disconnect", style=discord.ButtonStyle.danger, emoji="🔌")
     async def disconnect(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -357,25 +347,6 @@ class Wallet(commands.Cog):
             else "Disconnected all wallets from your Discord account."
         )
         await interaction.response.send_message(message, ephemeral=True)
-
-    @wallet.command(name="send", description="Sending is unavailable without an external signing flow")
-    @checks.app_is_premium()
-    async def send_unavailable(self, interaction: discord.Interaction):
-        await interaction.response.send_message(
-            "Sending is disabled. This bot-only integration cannot collect an externally "
-            "signed transaction; use your wallet directly. The bot never signs or broadcasts "
-            "a transfer on your behalf.",
-            ephemeral=True,
-        )
-
-    @wallet.command(name="history", description="Transaction history is not available yet")
-    @checks.app_is_premium()
-    async def history_unavailable(self, interaction: discord.Interaction):
-        await interaction.response.send_message(
-            "Transaction history is not available yet; no transactions are being indexed.",
-            ephemeral=True,
-        )
-
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(Wallet(bot))

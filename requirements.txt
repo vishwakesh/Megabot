@@ -4,3 +4,6 @@ aiosqlite>=0.20.0
 aiohttp>=3.9.5
 qrcode[pil]>=7.4.2
 eth-account>=0.13.0
+matplotlib>=3.8.0
+yt-dlp>=2024.8.6
+pyngrok>=7.2.0

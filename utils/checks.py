@@ -39,7 +39,7 @@ def app_is_premium():
             raise BlacklistedAppCommand("This command is not available to your account.")
         if guild_id is None or not await has_premium_access(interaction.user.id, guild_id):
             raise PremiumAppCommandRequired(
-                "Wallet features are available to Premium users. Use `!cryptopay` to subscribe."
+                "Wallet features are available to Premium users. Contact a server administrator about access."
             )
         return True
     return app_commands.check(predicate)

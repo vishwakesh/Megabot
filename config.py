@@ -25,6 +25,8 @@ NVIDIA_MODEL = os.getenv("NVIDIA_MODEL", "meta/llama-3.1-8b-instruct")
 # and filter by "free" before relying on one long-term.
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free")
+IMAGE_API_URL = os.getenv("IMAGE_API_URL", "").rstrip("/")
+IMAGE_API_KEY = os.getenv("IMAGE_API_KEY", "")
 
 # --- Crypto payments (multi-coin) ---
 # Your receiving addresses per coin, e.g. in .env:
@@ -42,6 +44,7 @@ ETHERSCAN_API_KEY = os.getenv("ETHERSCAN_API_KEY", "")  # free tier at etherscan
 # CoinGecko: fully keyless works for light use; a free Demo key (coingecko.com/en/developers/dashboard)
 # raises the rate limit from ~10/min to ~30-100/min. Optional either way.
 COINGECKO_API_KEY = os.getenv("COINGECKO_API_KEY", "")
+BLOCKCHAIR_API_KEY = os.getenv("BLOCKCHAIR_API_KEY", "")
 
 # --- External wallet connection (Sepolia testnet only) ---
 SEPOLIA_RPC_URL = os.getenv("SEPOLIA_RPC_URL", "")

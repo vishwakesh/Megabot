@@ -5,7 +5,7 @@ at which point the same function signatures can move to Postgres.
 """
 
 import aiosqlite
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import config
 
@@ -107,6 +107,30 @@ CREATE TABLE IF NOT EXISTS wallet_balance_cache (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (address, chain_id)
 );
+
+CREATE TABLE IF NOT EXISTS crypto_price_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    symbol TEXT NOT NULL,
+    direction TEXT NOT NULL CHECK (direction IN ('above', 'below')),
+    target_usd REAL NOT NULL CHECK (target_usd > 0),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'triggered', 'unreachable', 'removed')),
+    created_at TEXT NOT NULL,
+    triggered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_crypto_alerts_active
+    ON crypto_price_alerts(status, symbol);
+
+CREATE TABLE IF NOT EXISTS reminders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    guild_id INTEGER,
+    channel_id INTEGER,
+    message TEXT NOT NULL,
+    due_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sent', 'failed'))
+);
+CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(status, due_at);
 
 CREATE TABLE IF NOT EXISTS level_roles (
     guild_id INTEGER NOT NULL,
@@ -383,6 +407,115 @@ async def add_balance(user_id: int, guild_id: int, amount: int):
     return user["balance"] + amount
 
 
+async def claim_daily_balance(user_id: int, guild_id: int, amount: int = 200) -> tuple[bool, int]:
+    now = datetime.now(timezone.utc)
+    async with aiosqlite.connect(config.DB_PATH) as connection:
+        await connection.execute("BEGIN IMMEDIATE")
+        await connection.execute(
+            "INSERT OR IGNORE INTO users (user_id, guild_id) VALUES (?, ?)",
+            (user_id, guild_id),
+        )
+        cur = await connection.execute(
+            "SELECT last_daily FROM users WHERE user_id = ? AND guild_id = ?",
+            (user_id, guild_id),
+        )
+        row = await cur.fetchone()
+        if row[0]:
+            next_claim = datetime.fromisoformat(row[0]) + timedelta(hours=24)
+            remaining = int((next_claim - now).total_seconds())
+            if remaining > 0:
+                await connection.rollback()
+                return False, remaining
+        await connection.execute(
+            "UPDATE users SET balance = balance + ?, last_daily = ? "
+            "WHERE user_id = ? AND guild_id = ?",
+            (amount, now.isoformat(), user_id, guild_id),
+        )
+        await connection.commit()
+        return True, amount
+
+
+async def claim_work_balance(
+    user_id: int, guild_id: int, amount: int, cooldown_seconds: int = 3600
+) -> tuple[bool, int]:
+    now = datetime.now(timezone.utc)
+    async with aiosqlite.connect(config.DB_PATH) as connection:
+        await connection.execute("BEGIN IMMEDIATE")
+        await connection.execute(
+            "INSERT OR IGNORE INTO users (user_id, guild_id) VALUES (?, ?)",
+            (user_id, guild_id),
+        )
+        cur = await connection.execute(
+            "SELECT last_work FROM users WHERE user_id = ? AND guild_id = ?",
+            (user_id, guild_id),
+        )
+        row = await cur.fetchone()
+        if row[0]:
+            next_claim = datetime.fromisoformat(row[0]) + timedelta(seconds=cooldown_seconds)
+            remaining = int((next_claim - now).total_seconds())
+            if remaining > 0:
+                await connection.rollback()
+                return False, remaining
+        await connection.execute(
+            "UPDATE users SET balance = balance + ?, last_work = ? "
+            "WHERE user_id = ? AND guild_id = ?",
+            (amount, now.isoformat(), user_id, guild_id),
+        )
+        await connection.commit()
+        return True, amount
+
+
+async def move_bank_balance(
+    user_id: int, guild_id: int, amount: int, *, deposit: bool
+) -> bool:
+    if amount <= 0:
+        return False
+    async with aiosqlite.connect(config.DB_PATH) as connection:
+        await connection.execute("BEGIN IMMEDIATE")
+        await connection.execute(
+            "INSERT OR IGNORE INTO users (user_id, guild_id) VALUES (?, ?)",
+            (user_id, guild_id),
+        )
+        source, target = ("balance", "bank") if deposit else ("bank", "balance")
+        cur = await connection.execute(
+            f"UPDATE users SET {source} = {source} - ?, {target} = {target} + ? "
+            f"WHERE user_id = ? AND guild_id = ? AND {source} >= ?",
+            (amount, amount, user_id, guild_id, amount),
+        )
+        if cur.rowcount != 1:
+            await connection.rollback()
+            return False
+        await connection.commit()
+        return True
+
+
+async def transfer_user_balance(
+    sender_id: int, recipient_id: int, guild_id: int, amount: int
+) -> bool:
+    if amount <= 0 or sender_id == recipient_id:
+        return False
+    async with aiosqlite.connect(config.DB_PATH) as connection:
+        await connection.execute("BEGIN IMMEDIATE")
+        await connection.executemany(
+            "INSERT OR IGNORE INTO users (user_id, guild_id) VALUES (?, ?)",
+            [(sender_id, guild_id), (recipient_id, guild_id)],
+        )
+        cur = await connection.execute(
+            "UPDATE users SET balance = balance - ? "
+            "WHERE user_id = ? AND guild_id = ? AND balance >= ?",
+            (amount, sender_id, guild_id, amount),
+        )
+        if cur.rowcount != 1:
+            await connection.rollback()
+            return False
+        await connection.execute(
+            "UPDATE users SET balance = balance + ? WHERE user_id = ? AND guild_id = ?",
+            (amount, recipient_id, guild_id),
+        )
+        await connection.commit()
+        return True
+
+
 async def add_xp(user_id: int, guild_id: int, amount: int):
     user = await get_user(user_id, guild_id)
     new_xp = user["xp"] + amount
@@ -643,6 +776,90 @@ async def cache_wallet_balance(address: str, chain_id: int, balance_wei: str):
             "UPDATE wallet_connections SET last_synced_at = ? "
             "WHERE address = ? AND chain_id = ?",
             (now, address, chain_id),
+        )
+        await db.commit()
+
+
+async def create_crypto_price_alert(user_id: int, symbol: str, direction: str, target_usd: float) -> int:
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        cur = await db.execute(
+            "INSERT INTO crypto_price_alerts "
+            "(user_id, symbol, direction, target_usd, created_at) VALUES (?, ?, ?, ?, ?)",
+            (user_id, symbol.upper(), direction, target_usd, _now()),
+        )
+        await db.commit()
+        return cur.lastrowid
+
+
+async def get_crypto_price_alerts(user_id: int, active_only: bool = False):
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        query = "SELECT * FROM crypto_price_alerts WHERE user_id = ?"
+        args = [user_id]
+        if active_only:
+            query += " AND status = 'active'"
+        query += " ORDER BY id DESC"
+        cur = await db.execute(query, args)
+        return [dict(row) for row in await cur.fetchall()]
+
+
+async def get_active_crypto_price_alerts():
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM crypto_price_alerts WHERE status = 'active' ORDER BY id"
+        )
+        return [dict(row) for row in await cur.fetchall()]
+
+
+async def remove_crypto_price_alert(user_id: int, alert_id: int) -> bool:
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        cur = await db.execute(
+            "UPDATE crypto_price_alerts SET status = 'removed' "
+            "WHERE user_id = ? AND id = ? AND status = 'active'",
+            (user_id, alert_id),
+        )
+        await db.commit()
+        return cur.rowcount == 1
+
+
+async def mark_crypto_price_alert(alert_id: int, status: str):
+    triggered_at = _now() if status == "triggered" else None
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        await db.execute(
+            "UPDATE crypto_price_alerts SET status = ?, triggered_at = ? WHERE id = ? AND status = 'active'",
+            (status, triggered_at, alert_id),
+        )
+        await db.commit()
+
+
+async def create_reminder(user_id: int, guild_id: int | None, channel_id: int | None,
+                          message: str, due_at: str) -> int:
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        cur = await db.execute(
+            "INSERT INTO reminders (user_id, guild_id, channel_id, message, due_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (user_id, guild_id, channel_id, message, due_at),
+        )
+        await db.commit()
+        return cur.lastrowid
+
+
+async def get_due_reminders():
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM reminders WHERE status = 'pending' AND due_at <= ? ORDER BY due_at",
+            (_now(),),
+        )
+        return [dict(row) for row in await cur.fetchall()]
+
+
+async def finish_reminder(reminder_id: int, sent: bool):
+    async with aiosqlite.connect(config.DB_PATH) as db:
+        await db.execute(
+            "UPDATE reminders SET status = ? WHERE id = ? AND status = 'pending'",
+            ("sent" if sent else "failed", reminder_id),
         )
         await db.commit()
 
